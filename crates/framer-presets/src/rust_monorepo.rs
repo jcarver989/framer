@@ -245,6 +245,6 @@ impl Preset for RustMonorepo {
                 CONVENTIONS,
             ));
         }
-        self.release.apply(project);
+        self.release.add_config(project);
     }
 }

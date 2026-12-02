@@ -3,19 +3,20 @@ use crate::tasks::{Task, TaskRunner};
 use framer::TomlFile;
 use framer::github::Job;
 use framer::rust::Profile;
-use framer::toml_edit::{Array, Value};
+use framer::toml_edit::{Array, Item, Table, Value, value};
 
 const CONFIG: &str = "dist-workspace.toml";
+const PROFILE: [(&str, &str); 2] = [("inherits", "release"), ("lto", "thin")];
 
 /// Binary releases with [dist](https://opensource.axo.dev/cargo-dist/):
 /// archives, installers and GitHub Releases, built when a release tag is pushed.
 ///
-/// framer generates `dist-workspace.toml`, the `[profile.dist]` build profile
-/// and `dist-*` tasks, and pins `cargo-dist` for mise. dist
-/// itself still generates `.github/workflows/release.yml` from that config: run
-/// `mise run dist-generate` (or `just dist-generate` if opted in) after changing
-/// it. CI fails if the two drift apart unless the workflow is customized with
-/// [`Dist::allow_dirty_ci`].
+/// framer generates `dist-workspace.toml` and the `[profile.dist]` build
+/// profile; in a [`crate::RustMonorepo`], also `dist-*` tasks and a `cargo-dist`
+/// pin for mise. dist itself still generates `.github/workflows/release.yml`
+/// from that config: run `mise run dist-generate` (or `just dist-generate` if
+/// opted in) after changing it. The monorepo's CI fails if the two drift apart
+/// unless the workflow is customized with [`Dist::allow_dirty_ci`].
 ///
 /// Crates opt in to binary releases with `[package.metadata.dist] dist = true`.
 #[derive(Clone, Debug)]
@@ -98,7 +99,20 @@ impl Dist {
     }
 
     pub(crate) fn profile() -> Profile {
-        Profile::new("dist").inherits("release").lto("thin")
+        PROFILE
+            .into_iter()
+            .fold(Profile::new("dist"), |profile, (key, setting)| {
+                profile.set(key, setting)
+            })
+    }
+
+    pub(crate) fn profile_table() -> Item {
+        Item::Table(
+            PROFILE
+                .into_iter()
+                .map(|(key, setting)| (key, value(setting)))
+                .collect::<Table>(),
+        )
     }
 
     pub(crate) fn config(&self) -> TomlFile {
