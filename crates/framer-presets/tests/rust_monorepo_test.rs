@@ -354,13 +354,39 @@ fn release_plz_owns_only_its_workspace_settings() -> Result<()> {
     let workflow = file(&fs, ".github/workflows/release-plz.yml");
     assert!(workflow.contains("client-id: ${{ secrets.RELEASE_AUTOMATION_APP_CLIENT_ID }}"));
     assert!(workflow.contains("needs: [release-plz-release]"));
-    assert_eq!(
-        workflow
-            .matches("uses: release-plz/action@v0.5.148")
-            .count(),
-        2
+    assert_eq!(workflow.matches("uses: release-plz/action@").count(), 2);
+    let release = job_section(workflow, "release-plz-release");
+    let release = &release[..release.find("  release-plz-pr:\n").unwrap_or(release.len())];
+    assert!(
+        release.contains("permission-contents: write\n          permission-pull-requests: read\n")
+    );
+    assert!(
+        job_section(workflow, "release-plz-pr")
+            .contains("permission-contents: write\n          permission-pull-requests: write\n")
     );
     assert!(!workflow.contains("CARGO_REGISTRY_TOKEN"));
+    Ok(())
+}
+
+#[test]
+fn release_plz_pins_every_action_to_a_commit() -> Result<()> {
+    let release_plz = ReleasePlz::new().publish_to_crates_io();
+
+    let fs = render_preset(RustMonorepo::new().release(Release::new().release_plz(release_plz)))?;
+
+    let workflow = file(&fs, ".github/workflows/release-plz.yml");
+    let actions: Vec<_> = workflow
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("uses: "))
+        .collect();
+    assert_eq!(actions.len(), 9, "{workflow}");
+    for action in actions {
+        let commit = action.split_once('@').map_or("", |(_, commit)| commit);
+        assert!(
+            commit.len() == 40 && commit.bytes().all(|c| c.is_ascii_hexdigit()),
+            "{action} is not pinned to a commit"
+        );
+    }
     Ok(())
 }
 
@@ -391,7 +417,7 @@ fn release_plz_publishes_with_trusted_publishing() -> Result<()> {
     let release = job_section(workflow, "release-plz-release");
     let release = &release[..release.find("  release-plz-pr:\n").unwrap_or(release.len())];
     assert!(release.contains("      id-token: write\n"));
-    assert!(release.contains("uses: rust-lang/crates-io-auth-action@v1\n"));
+    assert!(release.contains("uses: rust-lang/crates-io-auth-action@"));
     assert!(release.contains("CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}\n"));
     assert!(!workflow.contains("secrets.CARGO_REGISTRY_TOKEN"));
     assert!(!job_section(workflow, "release-plz-pr").contains("id-token"));

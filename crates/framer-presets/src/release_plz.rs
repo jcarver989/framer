@@ -1,11 +1,21 @@
-use crate::ci::{checkout, rust_cache};
 use framer::github::{Job, Step, Triggers, Workflow};
 use framer::toml_edit::Value;
 use framer::{Project, TomlKeys};
 
-const ACTION: &str = "release-plz/action@v0.5.148";
-const APP_TOKEN_ACTION: &str = "actions/create-github-app-token@v3";
-const CRATES_IO_AUTH_ACTION: &str = "rust-lang/crates-io-auth-action@v1";
+// Pinned to commits because these steps run with a token that can push tags
+// and publish crates. The comments give the tag each commit was taken from.
+// v0.5.148
+const ACTION: &str = "release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b";
+// v3.4.0
+const APP_TOKEN_ACTION: &str =
+    "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc";
+// v7.0.1
+const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+// v1.0.6
+const CRATES_IO_AUTH_ACTION: &str =
+    "rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9";
+// v2.9.3
+const RUST_CACHE: &str = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0";
 const CONFIG: &str = "release-plz.toml";
 
 /// Release PRs and tags with [release-plz](https://release-plz.dev).
@@ -108,18 +118,23 @@ impl ReleasePlz {
     }
 
     fn workflow(&self) -> Workflow {
-        let mut release = self
-            .job("release-plz-release", "Release-plz release", "release")
-            .permission("contents", "write")
-            .permission("pull-requests", "read");
+        let mut release = self.job(
+            "release-plz-release",
+            "Release-plz release",
+            "release",
+            [("contents", "write"), ("pull-requests", "read")],
+        );
         if self.crates_io {
             release = release.permission("id-token", "write");
         }
         let pr = self
-            .job("release-plz-pr", "Release-plz PR", "release-pr")
-            .needs("release-plz-release")
-            .permission("contents", "write")
-            .permission("pull-requests", "write");
+            .job(
+                "release-plz-pr",
+                "Release-plz PR",
+                "release-pr",
+                [("contents", "write"), ("pull-requests", "write")],
+            )
+            .needs("release-plz-release");
         Workflow::new("release-plz", "release-plz")
             .on(Triggers::new().push(["main"]))
             .concurrency("release-plz-${{ github.ref }}", false)
@@ -127,22 +142,29 @@ impl ReleasePlz {
             .job(pr)
     }
 
-    fn job(&self, id: &str, name: &str, command: &str) -> Job {
+    /// `permissions` scope both the job's `GITHUB_TOKEN` and the app token,
+    /// which otherwise gets every permission the app is installed with.
+    fn job(&self, id: &str, name: &str, command: &str, permissions: [(&str, &str); 2]) -> Job {
         let token = match self.app_token_secrets {
             Some(_) => "${{ steps.app-token.outputs.token }}",
             None => "${{ secrets.GITHUB_TOKEN }}",
         };
-        let mut job = Job::new(id).name(name);
+        let mut job = permissions
+            .iter()
+            .fold(Job::new(id).name(name), |job, (scope, access)| {
+                job.permission(*scope, *access)
+            });
         if let Some((client_id, private_key)) = &self.app_token_secrets {
-            job = job.step(
-                Step::uses(APP_TOKEN_ACTION)
-                    .name("Generate release automation app token")
-                    .id("app-token")
-                    .with("client-id", format!("${{{{ secrets.{client_id} }}}}"))
-                    .with("private-key", format!("${{{{ secrets.{private_key} }}}}"))
-                    .with("owner", "${{ github.repository_owner }}")
-                    .with("repositories", "${{ github.event.repository.name }}"),
-            );
+            let app_token = Step::uses(APP_TOKEN_ACTION)
+                .name("Generate release automation app token")
+                .id("app-token")
+                .with("client-id", format!("${{{{ secrets.{client_id} }}}}"))
+                .with("private-key", format!("${{{{ secrets.{private_key} }}}}"))
+                .with("owner", "${{ github.repository_owner }}")
+                .with("repositories", "${{ github.event.repository.name }}");
+            job = job.step(permissions.iter().fold(app_token, |step, (scope, access)| {
+                step.with(format!("permission-{scope}"), *access)
+            }));
         }
         let mut release = Step::uses(ACTION)
             .name(format!("Run release-plz {command}"))
@@ -150,12 +172,13 @@ impl ReleasePlz {
             .env("GITHUB_TOKEN", token);
         job = job
             .step(
-                checkout()
+                Step::uses(CHECKOUT)
+                    .name("Checkout repository")
                     .with("fetch-depth", "0")
                     .with("persist-credentials", "false")
                     .with("token", token),
             )
-            .step(rust_cache());
+            .step(Step::uses(RUST_CACHE).name("Cache Rust builds"));
         job = self.setup.iter().cloned().fold(job, Job::step);
         if self.crates_io && command == "release" {
             job = job.step(
