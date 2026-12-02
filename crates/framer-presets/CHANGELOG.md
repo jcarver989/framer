@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/jcarver989/framer/compare/framer-presets-v0.1.5...framer-presets-v0.1.6) - 2026-12-02
+
+### Added
+
+- *(presets)* apply Release as a preset on its own
+
+### Fixed
+
+- *(presets)* pin release-plz actions and scope its app token
+
 ## [0.1.5](https://github.com/jcarver989/framer/compare/framer-presets-v0.1.4...framer-presets-v0.1.5) - 2026-11-20
 
 ### Added
