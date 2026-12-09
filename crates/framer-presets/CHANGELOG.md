@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7](https://github.com/jcarver989/framer/compare/framer-presets-v0.1.6...framer-presets-v0.1.7) - 2026-12-09
+
+### Added
+
+- *(presets)* install apt packages with a download cache ([#20](https://github.com/jcarver989/framer/pull/20))
+
 ## [0.1.6](https://github.com/jcarver989/framer/compare/framer-presets-v0.1.5...framer-presets-v0.1.6) - 2026-12-02
 
 ### Added
