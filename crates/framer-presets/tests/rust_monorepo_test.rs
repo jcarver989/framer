@@ -297,6 +297,31 @@ fn setup_steps_run_before_every_job_that_compiles() -> Result<()> {
 }
 
 #[test]
+fn apt_packages_install_from_a_shared_download_cache_before_setup_steps() -> Result<()> {
+    let preset = RustMonorepo::new().ci(Ci::new()
+        .setup(system_libraries())
+        .apt_packages(["libwebkit2gtk-4.1-dev", "libfontconfig-dev"])
+        .apt_packages(["libfontconfig-dev"]));
+
+    let fs = render_preset(preset)?;
+
+    let ci = file(&fs, ".github/workflows/ci.yml");
+    assert_eq!(
+        ci.matches(APT_KEY).count(),
+        3,
+        "lint, test and docs share one cache entry"
+    );
+    let lint = job_section(ci, "lint");
+    assert!(
+        lint.contains(&format!(
+            "{APT_STEPS}      - name: Install system libraries\n"
+        )),
+        "{lint}"
+    );
+    Ok(())
+}
+
+#[test]
 fn tests_run_on_every_ci_runner() -> Result<()> {
     let fs =
         render_preset(RustMonorepo::new().ci(Ci::new().matrix(["ubuntu-latest", "macos-latest"])))?;
@@ -370,7 +395,9 @@ fn release_plz_owns_only_its_workspace_settings() -> Result<()> {
 
 #[test]
 fn release_plz_pins_every_action_to_a_commit() -> Result<()> {
-    let release_plz = ReleasePlz::new().publish_to_crates_io();
+    let release_plz = ReleasePlz::new()
+        .publish_to_crates_io()
+        .apt_packages(["libfontconfig-dev"]);
 
     let fs = render_preset(RustMonorepo::new().release(Release::new().release_plz(release_plz)))?;
 
@@ -379,7 +406,7 @@ fn release_plz_pins_every_action_to_a_commit() -> Result<()> {
         .lines()
         .filter_map(|line| line.trim().strip_prefix("uses: "))
         .collect();
-    assert_eq!(actions.len(), 9, "{workflow}");
+    assert_eq!(actions.len(), 11, "{workflow}");
     for action in actions {
         let commit = action.split_once('@').map_or("", |(_, commit)| commit);
         assert!(
@@ -425,8 +452,10 @@ fn release_plz_publishes_with_trusted_publishing() -> Result<()> {
 }
 
 #[test]
-fn release_plz_setup_steps_run_before_both_jobs_build() -> Result<()> {
-    let release_plz = ReleasePlz::new().setup(system_libraries());
+fn release_plz_apt_packages_and_setup_steps_run_before_both_jobs_build() -> Result<()> {
+    let release_plz = ReleasePlz::new()
+        .setup(system_libraries())
+        .apt_packages(["libwebkit2gtk-4.1-dev", "libfontconfig-dev"]);
 
     let fs = render_preset(RustMonorepo::new().release(Release::new().release_plz(release_plz)))?;
 
@@ -435,9 +464,18 @@ fn release_plz_setup_steps_run_before_both_jobs_build() -> Result<()> {
         .find("  release-plz-pr:\n")
         .unwrap_or(workflow.len());
     for job in [&workflow[..pr_start], &workflow[pr_start..]] {
-        let setup = job.find("Install system libraries");
-        let release_plz = job.find("uses: release-plz/action@");
-        assert!(setup.is_some() && setup < release_plz, "{job}");
+        let order = [
+            "Cache Rust builds",
+            APT_KEY,
+            "libfontconfig-dev libwebkit2gtk-4.1-dev\n",
+            "Install system libraries",
+            "uses: release-plz/action@",
+        ]
+        .map(|step| {
+            job.find(step)
+                .unwrap_or_else(|| panic!("{step} is missing"))
+        });
+        assert!(order.is_sorted(), "{job}");
     }
     Ok(())
 }
@@ -673,11 +711,14 @@ fn compiling_jobs_set_up_like_the_preset_jobs() -> Result<()> {
 
 #[test]
 fn plain_jobs_skip_the_setup_steps() -> Result<()> {
-    let preset = RustMonorepo::new().ci(Ci::new().setup(system_libraries()).job(
-        Job::new("audit")
-            .name("Audit")
-            .step(Step::run("cargo audit")),
-    ));
+    let preset = RustMonorepo::new().ci(Ci::new()
+        .setup(system_libraries())
+        .apt_packages(["libfontconfig-dev"])
+        .job(
+            Job::new("audit")
+                .name("Audit")
+                .step(Step::run("cargo audit")),
+        ));
 
     let fs = render_preset(preset)?;
 
@@ -685,6 +726,7 @@ fn plain_jobs_skip_the_setup_steps() -> Result<()> {
     let audit = job_section(ci, "audit");
     assert!(audit.contains("run: cargo audit\n"));
     assert!(!audit.contains("Install system libraries"));
+    assert!(!audit.contains("apt"));
     Ok(())
 }
 
@@ -699,6 +741,28 @@ fn ci_framer_check_and_conventions_are_optional() -> Result<()> {
     assert_eq!(without_ci.get("AGENTS.md"), None);
     Ok(())
 }
+
+const APT_KEY: &str = "key: ${{ steps.apt.outputs.key }}";
+
+const APT_STEPS: &str = r#"      - name: Resolve apt packages
+        id: apt
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          apt-get install --print-uris -qq libfontconfig-dev libwebkit2gtk-4.1-dev > "$RUNNER_TEMP/apt-packages"
+          echo "key=apt-$(cut -d ' ' -f 2 "$RUNNER_TEMP/apt-packages" | sort | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Cache downloaded apt packages
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: ~/apt-archives/*.deb
+          key: ${{ steps.apt.outputs.key }}
+      - name: Install apt packages
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p ~/apt-archives/partial
+          sudo apt-get install --yes -o Dir::Cache::Archives="$HOME/apt-archives" libfontconfig-dev libwebkit2gtk-4.1-dev
+"#;
 
 fn full_preset() -> RustMonorepo {
     RustMonorepo::new()

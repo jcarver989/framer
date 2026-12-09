@@ -1,3 +1,4 @@
+use crate::apt::AptPackages;
 use framer::github::{Job, Step, Triggers, Workflow};
 use framer::toml_edit::Value;
 use framer::{Project, TomlKeys};
@@ -9,6 +10,8 @@ const ACTION: &str = "release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62
 // v3.4.0
 const APP_TOKEN_ACTION: &str =
     "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc";
+// v6.1.0
+const CACHE: &str = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
 // v7.0.1
 const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 // v1.0.6
@@ -32,6 +35,7 @@ const CONFIG: &str = "release-plz.toml";
 #[derive(Clone, Debug)]
 pub struct ReleasePlz {
     settings: Vec<(String, Value)>,
+    apt_packages: AptPackages,
     setup: Vec<Step>,
     crates_io: bool,
     app_token_secrets: Option<(String, String)>,
@@ -47,6 +51,7 @@ impl ReleasePlz {
     pub fn new() -> Self {
         Self {
             settings: Vec::new(),
+            apt_packages: AptPackages::default(),
             setup: Vec::new(),
             crates_io: false,
             app_token_secrets: Some((
@@ -76,8 +81,17 @@ impl ReleasePlz {
         self
     }
 
+    /// apt packages to install in both jobs before the [`ReleasePlz::setup`]
+    /// steps, such as system libraries that publishing and semver checks
+    /// need. The downloaded packages are cached until GitHub updates the
+    /// runner image.
+    pub fn apt_packages<T: Into<String>>(mut self, packages: impl IntoIterator<Item = T>) -> Self {
+        self.apt_packages.extend(packages);
+        self
+    }
+
     /// A step to run before release-plz builds the crates in both jobs, such
-    /// as installing system libraries that publishing and semver checks need.
+    /// as installing a tool.
     pub fn setup(mut self, step: Step) -> Self {
         self.setup.push(step);
         self
@@ -179,7 +193,12 @@ impl ReleasePlz {
                     .with("token", token),
             )
             .step(Step::uses(RUST_CACHE).name("Cache Rust builds"));
-        job = self.setup.iter().cloned().fold(job, Job::step);
+        job = self
+            .apt_packages
+            .steps(CACHE)
+            .into_iter()
+            .chain(self.setup.iter().cloned())
+            .fold(job, Job::step);
         if self.crates_io && command == "release" {
             job = job.step(
                 Step::uses(CRATES_IO_AUTH_ACTION)
