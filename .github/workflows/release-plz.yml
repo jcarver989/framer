@@ -31,8 +31,6 @@ jobs:
           fetch-depth: "0"
           persist-credentials: "false"
           token: ${{ steps.app-token.outputs.token }}
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Authenticate with crates.io
         id: crates-io-auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9

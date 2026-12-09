@@ -394,6 +394,20 @@ fn release_plz_owns_only_its_workspace_settings() -> Result<()> {
 }
 
 #[test]
+fn release_plz_caches_builds_only_for_release_prs() -> Result<()> {
+    let fs =
+        render_preset(RustMonorepo::new().release(Release::new().release_plz(ReleasePlz::new())))?;
+
+    let workflow = file(&fs, ".github/workflows/release-plz.yml");
+    let pr = job_section(workflow, "release-plz-pr");
+    let release = job_section(workflow, "release-plz-release");
+    let release = &release[..release.find("  release-plz-pr:\n").unwrap_or(release.len())];
+    assert!(!release.contains("Swatinem/rust-cache@"), "{release}");
+    assert!(pr.contains("Swatinem/rust-cache@"), "{pr}");
+    Ok(())
+}
+
+#[test]
 fn release_plz_pins_every_action_to_a_commit() -> Result<()> {
     let release_plz = ReleasePlz::new()
         .publish_to_crates_io()
@@ -406,7 +420,7 @@ fn release_plz_pins_every_action_to_a_commit() -> Result<()> {
         .lines()
         .filter_map(|line| line.trim().strip_prefix("uses: "))
         .collect();
-    assert_eq!(actions.len(), 11, "{workflow}");
+    assert_eq!(actions.len(), 10, "{workflow}");
     for action in actions {
         let commit = action.split_once('@').map_or("", |(_, commit)| commit);
         assert!(
@@ -465,7 +479,7 @@ fn release_plz_apt_packages_and_setup_steps_run_before_both_jobs_build() -> Resu
         .unwrap_or(workflow.len());
     for job in [&workflow[..pr_start], &workflow[pr_start..]] {
         let order = [
-            "Cache Rust builds",
+            "Checkout repository",
             APT_KEY,
             "libfontconfig-dev libwebkit2gtk-4.1-dev\n",
             "Install system libraries",
