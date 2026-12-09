@@ -184,15 +184,18 @@ impl ReleasePlz {
             .name(format!("Run release-plz {command}"))
             .with("command", command)
             .env("GITHUB_TOKEN", token);
-        job = job
-            .step(
-                Step::uses(CHECKOUT)
-                    .name("Checkout repository")
-                    .with("fetch-depth", "0")
-                    .with("persist-credentials", "false")
-                    .with("token", token),
-            )
-            .step(Step::uses(RUST_CACHE).name("Cache Rust builds"));
+        job = job.step(
+            Step::uses(CHECKOUT)
+                .name("Checkout repository")
+                .with("fetch-depth", "0")
+                .with("persist-credentials", "false")
+                .with("token", token),
+        );
+        // `release` compiles only when it publishes, building each crate with its
+        // own features, so its cache is large, rarely restored and crowds out CI's.
+        if command == "release-pr" {
+            job = job.step(Step::uses(RUST_CACHE).name("Cache Rust builds"));
+        }
         job = self
             .apt_packages
             .steps(CACHE)
