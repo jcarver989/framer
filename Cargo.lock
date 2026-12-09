@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "framer-presets"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "framer",
  "indoc",
