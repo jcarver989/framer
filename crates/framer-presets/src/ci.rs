@@ -1,6 +1,8 @@
+use crate::apt::AptPackages;
 use crate::tasks::TaskRunner;
 use framer::github::{self, Job, Step};
 
+const CACHE: &str = "actions/cache@v6";
 const MISE: &str = "jdx/mise-action@v5.2.10";
 const RUST_CACHE: &str = "Swatinem/rust-cache@v2";
 
@@ -13,6 +15,7 @@ const RUST_CACHE: &str = "Swatinem/rust-cache@v2";
 #[derive(Clone, Debug)]
 pub struct Ci {
     matrix: Vec<String>,
+    apt_packages: AptPackages,
     setup: Vec<Step>,
     jobs: Vec<CiJob>,
     framer_check: bool,
@@ -35,6 +38,7 @@ impl Ci {
     pub fn new() -> Self {
         Self {
             matrix: vec!["ubuntu-latest".into()],
+            apt_packages: AptPackages::default(),
             setup: Vec::new(),
             jobs: Vec::new(),
             framer_check: true,
@@ -47,8 +51,16 @@ impl Ci {
         self
     }
 
+    /// apt packages, such as system libraries, to install on Linux runners in
+    /// every job that compiles, before the [`Ci::setup`] steps. The downloaded
+    /// packages are cached until GitHub updates the runner image.
+    pub fn apt_packages<T: Into<String>>(mut self, packages: impl IntoIterator<Item = T>) -> Self {
+        self.apt_packages.extend(packages);
+        self
+    }
+
     /// A step to run before building in every job that compiles, such as
-    /// installing system libraries.
+    /// installing a tool.
     pub fn setup(mut self, step: Step) -> Self {
         self.setup.push(step);
         self
@@ -128,6 +140,7 @@ impl Ci {
         built.steps_mut().extend(
             [checkout(), install_tools(), rust_cache_saved_on_main()]
                 .into_iter()
+                .chain(self.apt_packages.steps(CACHE))
                 .chain(self.setup.iter().cloned())
                 .chain(job.before.iter().cloned())
                 .chain([Step::run(runner.command(&job.task))])
@@ -138,7 +151,8 @@ impl Ci {
 }
 
 /// A CI job that invokes the preset's task runner after checking out, installing tools,
-/// restoring the build cache and running the [`Ci::setup`] steps.
+/// restoring the build cache, installing the [`Ci::apt_packages`] and running
+/// the [`Ci::setup`] steps.
 #[derive(Clone, Debug)]
 pub struct CompilingJob {
     id: String,

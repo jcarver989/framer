@@ -20,6 +20,7 @@
 //! }
 //! ```
 
+mod apt;
 mod ci;
 mod dist;
 mod release;
